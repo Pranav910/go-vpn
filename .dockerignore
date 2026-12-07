@@ -1,0 +1,6 @@
+.git
+.cursor
+**/*.md
+terminals
+vpn-pf.conf
+scripts/setup-same-mac.sh

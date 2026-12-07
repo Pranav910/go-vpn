@@ -1,0 +1,48 @@
+services:
+  server:
+    build: .
+    image: vpn-lab:latest
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    command: ["/docker/server-entrypoint.sh"]
+    healthcheck:
+      test: ["CMD", "ss", "-H", "-ltn", "sport", "=", ":8080"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+      start_period: 5s
+    ports:
+      - "8080:8080"
+    networks:
+      - vpnnet
+
+  client:
+    profiles: ["in-docker"]
+    image: vpn-lab:latest
+    depends_on:
+      server:
+        condition: service_healthy
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      net.ipv4.conf.all.accept_local: "1"
+      net.ipv4.conf.default.accept_local: "1"
+      net.ipv4.conf.default.rp_filter: "0"
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      VPN_RELAY: server:8080
+      VPN_CLIENT_IP: "10.0.0.1"
+      VPN_SERVER_IP: "10.0.0.2"
+      VPN_STEAL_HOST: "1.1.1.1"
+    command: ["/docker/client-entrypoint.sh"]
+    networks:
+      - vpnnet
+
+networks:
+  vpnnet:
+    driver: bridge
