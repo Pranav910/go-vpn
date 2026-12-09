@@ -80,7 +80,6 @@ func handleConnection(conn net.Conn, tunDev tun.TUNDevice, tunnel *tcpClientTunn
 	log.Printf("Client connected: %s", clientAddr)
 
 	for {
-		continue
 		rawPacket, err := packet.ReadFramedPacket(conn)
 		if err != nil {
 			if err == io.EOF {
