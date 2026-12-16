@@ -1,16 +1,44 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"os"
+	"syscall"
 
 	"github.com/pranav/vpn/internal/packet"
 	"github.com/pranav/vpn/internal/tun"
+	"github.com/pranav/vpn/internal/vpn/dns"
+	"golang.org/x/sys/unix"
 )
+
+func dialViaInterface(network, serverAddr, ifName string) (net.Conn, error) {
+	iface, err := net.InterfaceByName(ifName) // e.g., "en0"
+	if err != nil {
+		return nil, err
+	}
+
+	dialer := &net.Dialer{
+		Control: func(network, address string, c syscall.RawConn) error {
+			var sockErr error
+			err := c.Control(func(fd uintptr) {
+				// Force this socket to exit via en0, ignoring utun routes
+				sockErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, iface.Index)
+			})
+			if err != nil {
+				return err
+			}
+			return sockErr
+		},
+	}
+
+	return dialer.DialContext(context.Background(), network, serverAddr)
+}
+
 
 func main() {
 	relay := flag.String("relay", envOr("VPN_RELAY", "127.0.0.1:8080"), "server data channel (host:port)")
@@ -27,13 +55,18 @@ func main() {
 	fmt.Printf("client tun: %s local=%s peer=%s relay=%s\n", tunDev.Name(), *clientIP, *serverIP, *relay)
 
 	if *stealHost != "" {
-		if err := tun.AddHostStealRoute(*stealHost, tunDev.Name()); err != nil {
+		if err := tun.RouteAllTrafficToUtun(tunDev.Name()); err != nil {
 			log.Fatalf("steal route %s: %v", *stealHost, err)
 		}
 		fmt.Printf("steal route: %s -> %s\n", *stealHost, tunDev.Name())
 	}
 
-	conn, err := net.Dial("tcp", *relay)
+	if err := dns.Set([]string{"1.1.1.1", "1.0.0.1"}); err != nil {
+		panic(err)
+	}
+	defer dns.Clear()
+
+	conn, err := dialViaInterface("tcp", *relay, tunDev.Name())
 	if err != nil {
 		log.Fatalf("Failed to connect to server: %v", err)
 	}
