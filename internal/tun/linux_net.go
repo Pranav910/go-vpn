@@ -98,7 +98,7 @@ func linuxSetTunMTU(name string) error {
 	}
 
 	attrs := make([]byte, 8)
-	off := nlPutU32Attr(attrs, 0, unix.IFLA_MTU, uint32(1420))
+	off := nlPutU32Attr(attrs, 0, unix.IFLA_MTU, uint32(1380))
 
 	msgLen := 16
 	bodyLen := msgLen + off
