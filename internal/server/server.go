@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"log"
 
-	// "github.com/pranav/vpn/internal/packet"
 	"github.com/pranav/vpn/internal/packet"
 	"github.com/pranav/vpn/internal/tun"
 )
@@ -44,6 +43,7 @@ func handleTUNPackets(tunDev tun.TUNDevice, tunnel *tcpClientTunnel) {
 
 		conn := tunnel.get()
 		if conn == nil {
+			log.Println("WARNING: tunnel connection is nil, dropping packet")
 			continue
 		}
 

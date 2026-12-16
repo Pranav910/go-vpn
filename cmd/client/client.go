@@ -39,12 +39,11 @@ func dialViaInterface(network, serverAddr, ifName string) (net.Conn, error) {
 	return dialer.DialContext(context.Background(), network, serverAddr)
 }
 
-
 func main() {
 	relay := flag.String("relay", envOr("VPN_RELAY", "127.0.0.1:8080"), "server data channel (host:port)")
 	serverIP := flag.String("server-ip", envOr("VPN_SERVER_IP", "10.0.0.1"), "gateway peer address")
 	clientIP := flag.String("client-ip", envOr("VPN_CLIENT_IP", "10.0.0.2"), "client tunnel address")
-	stealHost := flag.String("steal-host", envOr("VPN_STEAL_HOST", ""), "optional destination IP/hostname to route via the TUN for testing")
+	// stealHost := flag.String("steal-host", envOr("VPN_STEAL_HOST", ""), "optional destination IP/hostname to route via the TUN for testing")
 	flag.Parse()
 
 	tunDev, err := tun.CreateTUN(*clientIP, *serverIP)
@@ -54,23 +53,20 @@ func main() {
 	defer tunDev.Close()
 	fmt.Printf("client tun: %s local=%s peer=%s relay=%s\n", tunDev.Name(), *clientIP, *serverIP, *relay)
 
-	if *stealHost != "" {
-		if err := tun.RouteAllTrafficToUtun(tunDev.Name()); err != nil {
-			log.Fatalf("steal route %s: %v", *stealHost, err)
-		}
-		fmt.Printf("steal route: %s -> %s\n", *stealHost, tunDev.Name())
-	}
-
 	if err := dns.Set([]string{"1.1.1.1", "1.0.0.1"}); err != nil {
 		panic(err)
 	}
 	defer dns.Clear()
 
-	conn, err := dialViaInterface("tcp", *relay, tunDev.Name())
+	conn, err := dialViaInterface("tcp4", *relay, "en0")
 	if err != nil {
 		log.Fatalf("Failed to connect to server: %v", err)
 	}
 	defer conn.Close()
+
+	if err := tun.RouteAllTrafficToUtun(tunDev.Name()); err != nil {
+		log.Fatal("Routing all traffic to utun failed")
+	}
 
 	go readIncomingPacket(conn, tunDev)
 
