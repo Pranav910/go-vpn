@@ -41,36 +41,54 @@ func dialViaInterface(network, serverAddr, ifName string) (net.Conn, error) {
 
 func main() {
 	relay := flag.String("relay", envOr("VPN_RELAY", "127.0.0.1:8080"), "server data channel (host:port)")
+	protocol := flag.String("protocol", envOr("VPN_PROTOCOL", "udp"), "data channel protocol (tcp or udp)")
 	serverIP := flag.String("server-ip", envOr("VPN_SERVER_IP", "10.0.0.1"), "gateway peer address")
 	clientIP := flag.String("client-ip", envOr("VPN_CLIENT_IP", "10.0.0.2"), "client tunnel address")
-	// stealHost := flag.String("steal-host", envOr("VPN_STEAL_HOST", ""), "optional destination IP/hostname to route via the TUN for testing")
 	flag.Parse()
+
+	network, err := relayNetwork(*protocol)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	tunDev, err := tun.CreateTUN(*clientIP, *serverIP)
 	if err != nil {
 		log.Fatalf("Failed to create utun: %v", err)
 	}
 	defer tunDev.Close()
-	fmt.Printf("client tun: %s local=%s peer=%s relay=%s\n", tunDev.Name(), *clientIP, *serverIP, *relay)
+	fmt.Printf("client tun: %s local=%s peer=%s relay=%s protocol=%s\n", tunDev.Name(), *clientIP, *serverIP, *relay, *protocol)
 
 	if err := dns.Set([]string{"1.1.1.1", "1.0.0.1"}); err != nil {
-		panic(err)
+		log.Fatalf("Failed to configure DNS: %v", err)
 	}
 	defer dns.Clear()
 
-	conn, err := dialViaInterface("tcp4", *relay, "en0")
+	rawConn, err := dialViaInterface(network, *relay, "en0")
 	if err != nil {
 		log.Fatalf("Failed to connect to server: %v", err)
 	}
+	conn, err := newRelayConn(*protocol, rawConn)
+	if err != nil {
+		_ = rawConn.Close()
+		log.Fatal(err)
+	}
+
+	if err := tun.AddScopedDefaultRoute("en0"); err != nil {
+		_ = conn.Close()
+		log.Fatalf("Failed to add scoped default route on en0: %v", err)
+	}
+	defer tun.RemoveScopedDefaultRoute("en0")
 	defer conn.Close()
 
 	if err := tun.RouteAllTrafficToUtun(tunDev.Name()); err != nil {
-		log.Fatal("Routing all traffic to utun failed")
+		_ = conn.Close()
+		_ = tun.RemoveScopedDefaultRoute("en0")
+		log.Fatalf("Routing all traffic to utun failed: %v", err)
 	}
 
 	go readIncomingPacket(conn, tunDev)
 
-	buf := make([]byte, 65535)
+	buf := make([]byte, packet.MaxPacketSize)
 
 	for {
 		n, err := tunDev.Read(buf)
@@ -86,18 +104,38 @@ func main() {
 			continue
 		}
 
-		packet.LogPacket(rawPacket)
-
-		if err := packet.WrapAndSendPacket(rawPacket, conn); err != nil {
+		if err := conn.WritePacket(rawPacket); err != nil {
 			log.Printf("Send error: %v", err)
 			return
 		}
 	}
 }
 
-func readIncomingPacket(conn net.Conn, tunDev tun.TUNDevice) {
+func relayNetwork(protocol string) (string, error) {
+	switch protocol {
+	case "tcp":
+		return "tcp4", nil
+	case "udp":
+		return "udp4", nil
+	default:
+		return "", fmt.Errorf("unsupported protocol %q (use tcp or udp)", protocol)
+	}
+}
+
+func newRelayConn(protocol string, conn net.Conn) (packet.Conn, error) {
+	switch protocol {
+	case "tcp":
+		return packet.NewStreamConn(conn), nil
+	case "udp":
+		return packet.NewDatagramConn(conn), nil
+	default:
+		return nil, fmt.Errorf("unsupported protocol %q (use tcp or udp)", protocol)
+	}
+}
+
+func readIncomingPacket(conn packet.Conn, tunDev tun.TUNDevice) {
 	for {
-		rawPacket, err := packet.ReadFramedPacket(conn)
+		rawPacket, err := conn.ReadPacket()
 		if err != nil {
 			if err == io.EOF {
 				log.Printf("Server closed connection")
@@ -106,18 +144,6 @@ func readIncomingPacket(conn net.Conn, tunDev tun.TUNDevice) {
 			}
 			return
 		}
-
-		// if _, err := packet.IPPayload(rawPacket); err != nil {
-		// 	log.Printf("Packet parse error: %v", err)
-		// 	continue
-		// }
-
-		// packet.LogPacket(rawPacket)
-
-		// ip, err := packet.IPPayload(rawPacket)
-		// if err == nil {
-		// 	_ = packet.RepairIPv4TCPChecksum(ip)
-		// }
 
 		if err := tunDev.Write(rawPacket); err != nil {
 			log.Printf("Write error: %v", err)

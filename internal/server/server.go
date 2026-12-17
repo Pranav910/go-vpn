@@ -1,29 +1,41 @@
 package server
 
 import (
-	"encoding/binary"
+	"errors"
+	"fmt"
 	"log"
 
 	"github.com/pranav/vpn/internal/packet"
 	"github.com/pranav/vpn/internal/tun"
 )
 
-type VPNServer interface {
-	Start(string, string) error
+var errNoTunnelClient = errors.New("no tunnel client connected")
 
+// VPNServer is a VPN data-channel transport.
+type VPNServer interface {
+	Start(address string) error
 	Close() error
 }
 
+// NewServer creates a VPN server for the requested data-channel protocol.
 func NewServer(protocol string) (VPNServer, error) {
-	if protocol == "tcp" {
-		return TCPServer{}, nil
+	switch protocol {
+	case "tcp":
+		return &TCPServer{}, nil
+	case "udp":
+		return &UDPServer{}, nil
+	default:
+		return nil, fmt.Errorf("unsupported protocol %q (use tcp or udp)", protocol)
 	}
-
-	return UPDServer{}, nil
 }
 
-func handleTUNPackets(tunDev tun.TUNDevice, tunnel *tcpClientTunnel) {
-	buf := make([]byte, 65535)
+// packetWriter sends one complete tunnel packet to the active client.
+type packetWriter interface {
+	WritePacket(packet []byte) error
+}
+
+func handleTUNPackets(tunDev tun.TUNDevice, tunnel packetWriter) {
+	buf := make([]byte, packet.MaxPacketSize)
 
 	for {
 		n, err := tunDev.Read(buf)
@@ -32,26 +44,22 @@ func handleTUNPackets(tunDev tun.TUNDevice, tunnel *tcpClientTunnel) {
 			continue
 		}
 
-		rawPacket := buf[:n]
-
-		// if _, err := packet.IPPayload(rawPacket); err != nil {
-		// 	continue
-		// }
-
-		log.Println("Handling tun0 packets:")
-		packet.LogPacket(rawPacket)
-
-		conn := tunnel.get()
-		if conn == nil {
-			log.Println("WARNING: tunnel connection is nil, dropping packet")
-			continue
-		}
-
-		framed := make([]byte, 2+len(rawPacket))
-		binary.BigEndian.PutUint16(framed[:2], uint16(len(rawPacket)))
-		copy(framed[2:], rawPacket)
-		if _, err = conn.Write(framed); err != nil {
+		if err := tunnel.WritePacket(buf[:n]); err != nil {
+			if errors.Is(err, errNoTunnelClient) {
+				continue
+			}
 			log.Printf("Failed to write packet to client: %v", err)
 		}
 	}
+}
+
+func writePacketToTUN(tunDev tun.TUNDevice, rawPacket []byte) error {
+	ipPacket, err := packet.IPPayload(rawPacket)
+	if err != nil {
+		return fmt.Errorf("parse packet: %w", err)
+	}
+	if err := tunDev.Write(ipPacket); err != nil {
+		return fmt.Errorf("write packet to TUN: %w", err)
+	}
+	return nil
 }

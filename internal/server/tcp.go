@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -10,79 +11,115 @@ import (
 	"github.com/pranav/vpn/internal/tun"
 )
 
+// TCPServer carries tunnel packets as length-prefixed frames over TCP.
 type TCPServer struct {
-	addr string
-	listener *net.Listener
+	mu       sync.RWMutex
+	listener net.Listener
+	tunDev   tun.TUNDevice
+	conn     packet.Conn
 }
 
-type tcpClientTunnel struct {
-	mu   sync.Mutex
-	conn net.Conn
-}
-
-func (tcpServer TCPServer) Start(protocol, address string) error {
-	listener, err := net.Listen(protocol, address)
+func (s *TCPServer) Start(address string) error {
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return err
 	}
 
-	tun, err := tun.CreateTUN("10.0.0.1", "10.0.0.2")
+	tunDev, err := tun.CreateTUN("10.0.0.1", "10.0.0.2")
 	if err != nil {
+		_ = listener.Close()
 		return err
 	}
 
-	var tunnel tcpClientTunnel
-	go handleTUNPackets(tun, &tunnel)
+	s.mu.Lock()
+	s.listener = listener
+	s.tunDev = tunDev
+	s.mu.Unlock()
+
+	go handleTUNPackets(tunDev, s)
 
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
 			log.Printf("Error accepting connection: %v", err)
 			continue
 		}
-		
-		go handleConnection(conn, tun, &tunnel)
+
+		log.Printf("Client connected: %s", conn.RemoteAddr())
+		go handleTCPConnection(conn, tunDev, s)
 	}
 }
 
-func (tcpServer TCPServer) Close() error {
+func (s *TCPServer) Close() error {
+	s.mu.Lock()
+	listener := s.listener
+	tunDev := s.tunDev
+	conn := s.conn
+	s.listener = nil
+	s.tunDev = nil
+	s.conn = nil
+	s.mu.Unlock()
 
-	return nil
-}
-
-func (c *tcpClientTunnel) set(conn net.Conn) {
-	c.mu.Lock()
-	c.conn = conn
-	c.mu.Unlock()
-}
-
-func (c *tcpClientTunnel) clear(conn net.Conn) {
-	c.mu.Lock()
-	if c.conn == conn {
-		c.conn = nil
+	var errs []error
+	if listener != nil {
+		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			errs = append(errs, err)
+		}
 	}
-	c.mu.Unlock()
+	if conn != nil {
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			errs = append(errs, err)
+		}
+	}
+	if tunDev != nil {
+		if err := tunDev.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
-func (c *tcpClientTunnel) get() net.Conn {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.conn
+func (s *TCPServer) setConn(conn packet.Conn) {
+	s.mu.Lock()
+	s.conn = conn
+	s.mu.Unlock()
 }
 
-func handleConnection(conn net.Conn, tunDev tun.TUNDevice, tunnel *tcpClientTunnel) {
+func (s *TCPServer) clearConn(conn packet.Conn) {
+	s.mu.Lock()
+	if s.conn == conn {
+		s.conn = nil
+	}
+	s.mu.Unlock()
+}
+
+// WritePacket sends one framed packet to the active TCP client.
+func (s *TCPServer) WritePacket(rawPacket []byte) error {
+	s.mu.RLock()
+	conn := s.conn
+	s.mu.RUnlock()
+
+	if conn == nil {
+		return errNoTunnelClient
+	}
+	return conn.WritePacket(rawPacket)
+}
+
+func handleTCPConnection(rawConn net.Conn, tunDev tun.TUNDevice, server *TCPServer) {
+	conn := packet.NewStreamConn(rawConn)
 	defer conn.Close()
 
-	tunnel.set(conn)
-	defer tunnel.clear(conn)
+	server.setConn(conn)
+	defer server.clearConn(conn)
 
-	clientAddr := conn.RemoteAddr().String()
-	log.Printf("Client connected: %s", clientAddr)
-
+	clientAddr := rawConn.RemoteAddr().String()
 	for {
-		rawPacket, err := packet.ReadFramedPacket(conn)
+		rawPacket, err := conn.ReadPacket()
 		if err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				log.Printf("Client disconnected: %s", clientAddr)
 			} else {
 				log.Printf("Read error from %s: %v", clientAddr, err)
@@ -90,15 +127,8 @@ func handleConnection(conn net.Conn, tunDev tun.TUNDevice, tunnel *tcpClientTunn
 			return
 		}
 
-		ipPacket, err := packet.IPPayload(rawPacket)
-		if err != nil {
-			log.Printf("Packet parse error: %v", err)
-			continue
-		}
-		// packet.LogPacket(rawPacket)
-		if err := tunDev.Write(ipPacket); err != nil {
-			log.Printf("Packet write error: %v", err)
-			continue
+		if err := writePacketToTUN(tunDev, rawPacket); err != nil {
+			log.Printf("Packet error from %s: %v", clientAddr, err)
 		}
 	}
 }
