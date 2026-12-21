@@ -53,7 +53,11 @@ func (s *UDPServer) Start(address string) error {
 			continue
 		}
 
-		ipPacket, err := packet.IPPayload(buf[:n])
+		rawPacket := buf[:n]
+
+		decrypted := packet.Decrypt(rawPacket)
+
+		ipPacket, err := packet.IPPayload(decrypted)
 		if err != nil {
 			log.Printf("Packet parse error from %s: %v", addr, err)
 			continue
@@ -113,7 +117,10 @@ func (s *UDPServer) WritePacket(rawPacket []byte) error {
 	if conn == nil || clientAddr == nil {
 		return errNoTunnelClient
 	}
-	if _, err := conn.WriteToUDP(rawPacket, clientAddr); err != nil {
+
+	encrypted := packet.Encrypt(rawPacket)
+
+	if _, err := conn.WriteToUDP(encrypted, clientAddr); err != nil {
 		return err
 	}
 	return nil

@@ -44,7 +44,11 @@ func handleTUNPackets(tunDev tun.TUNDevice, tunnel packetWriter) {
 			continue
 		}
 
-		if err := tunnel.WritePacket(buf[:n]); err != nil {
+		rawPacket := buf[:n]
+
+		encrypted := packet.Encrypt(rawPacket)
+
+		if err := tunnel.WritePacket(encrypted); err != nil {
 			if errors.Is(err, errNoTunnelClient) {
 				continue
 			}
@@ -55,10 +59,13 @@ func handleTUNPackets(tunDev tun.TUNDevice, tunnel packetWriter) {
 
 func writePacketToTUN(tunDev tun.TUNDevice, rawPacket []byte) error {
 	ipPacket, err := packet.IPPayload(rawPacket)
+
+	decrypted := packet.Decrypt(ipPacket)
+
 	if err != nil {
 		return fmt.Errorf("parse packet: %w", err)
 	}
-	if err := tunDev.Write(ipPacket); err != nil {
+	if err := tunDev.Write(decrypted); err != nil {
 		return fmt.Errorf("write packet to TUN: %w", err)
 	}
 	return nil

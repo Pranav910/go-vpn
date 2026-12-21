@@ -104,7 +104,9 @@ func main() {
 			continue
 		}
 
-		if err := conn.WritePacket(rawPacket); err != nil {
+		encrypted := packet.Encrypt(rawPacket)
+
+		if err := conn.WritePacket(encrypted); err != nil {
 			log.Printf("Send error: %v", err)
 			return
 		}
@@ -136,6 +138,9 @@ func newRelayConn(protocol string, conn net.Conn) (packet.Conn, error) {
 func readIncomingPacket(conn packet.Conn, tunDev tun.TUNDevice) {
 	for {
 		rawPacket, err := conn.ReadPacket()
+
+		decrypted := packet.Decrypt(rawPacket)
+
 		if err != nil {
 			if err == io.EOF {
 				log.Printf("Server closed connection")
@@ -145,7 +150,7 @@ func readIncomingPacket(conn packet.Conn, tunDev tun.TUNDevice) {
 			return
 		}
 
-		if err := tunDev.Write(rawPacket); err != nil {
+		if err := tunDev.Write(decrypted); err != nil {
 			log.Printf("Write error: %v", err)
 			continue
 		}
