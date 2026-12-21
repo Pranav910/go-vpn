@@ -12,7 +12,7 @@ import (
 
 	"github.com/pranav/vpn/internal/packet"
 	"github.com/pranav/vpn/internal/tun"
-	"github.com/pranav/vpn/internal/vpn/dns"
+	"github.com/pranav/vpn/internal/dns"
 	"golang.org/x/sys/unix"
 )
 
