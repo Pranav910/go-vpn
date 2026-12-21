@@ -20,5 +20,3 @@ else
 	fi
 	echo "NAT 10.0.0.0/24 -> $WAN_IF"
 fi
-
-# exec /usr/local/bin/vpn-server -addr=:8080 -protocol=tcp "$@"
