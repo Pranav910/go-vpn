@@ -60,6 +60,8 @@ func (s *UDPServer) Start(address string) error {
 
 		decrypted := packet.Decrypt(rawPacket)
 
+		packet.LogPacket(decrypted)
+
 		ipPacket, err := packet.IPPayload(decrypted)
 		if err != nil {
 			log.Printf("Packet parse error from %s: %v", addr, err)
