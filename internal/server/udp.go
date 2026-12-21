@@ -43,6 +43,9 @@ func (s *UDPServer) Start(address string) error {
 	go handleTUNPackets(tunDev, s)
 
 	buf := make([]byte, packet.MaxPacketSize)
+
+	log.Println("Server started...")
+
 	for {
 		n, addr, err := conn.ReadFromUDP(buf)
 		if err != nil {

@@ -22,8 +22,6 @@ func main() {
 		log.Fatalf("server failed: %v", err)
 	}
 
-	log.Println("Server started...")
-
 	defer srv.Close()
 }
 
