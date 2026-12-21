@@ -120,6 +120,8 @@ func (s *UDPServer) WritePacket(rawPacket []byte) error {
 
 	encrypted := packet.Encrypt(rawPacket)
 
+	log.Println("sending encrypted packets...")
+
 	if _, err := conn.WriteToUDP(encrypted, clientAddr); err != nil {
 		return err
 	}
