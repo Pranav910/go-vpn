@@ -141,8 +141,6 @@ func readIncomingPacket(conn packet.Conn, tunDev tun.TUNDevice) {
 
 		decrypted := packet.Decrypt(rawPacket)
 
-		packet.LogPacket(rawPacket)
-
 		if err != nil {
 			if err == io.EOF {
 				log.Printf("Server closed connection")

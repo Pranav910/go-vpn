@@ -123,8 +123,6 @@ func (s *UDPServer) WritePacket(rawPacket []byte) error {
 		return errNoTunnelClient
 	}
 
-	log.Println("sending encrypted packets...")
-
 	if _, err := conn.WriteToUDP(rawPacket, clientAddr); err != nil {
 		return err
 	}
